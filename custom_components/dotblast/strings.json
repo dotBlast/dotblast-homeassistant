@@ -1,0 +1,93 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Link to dotBlast",
+        "description": "dotBlast shows your Home Assistant dashboards on any screen. Linking creates a non-admin Home Assistant user named dotBlast that the dashboards act as.",
+        "data": {
+          "api_url": "dotBlast API address",
+          "location_name": "Name shown in dotBlast"
+        },
+        "data_description": {
+          "api_url": "Advanced option. Change it only to link to a dotBlast server you run yourself: that server decides who may open your dashboards."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Link to dotBlast again",
+        "description": "dotBlast no longer accepts this link. Submit to get a new code and approve it in dotBlast."
+      },
+      "confirm": {
+        "title": "Approve in dotBlast",
+        "description": "Open {url} and approve code **{code}**. Then submit this step."
+      }
+    },
+    "error": {
+      "api_url": "Use an https:// address. Plain http:// is only allowed on localhost, and private or metadata addresses are refused.",
+      "cannot_connect": "Could not reach dotBlast. Check the address and try again.",
+      "refused": "dotBlast refused the request. Try again in a moment.",
+      "rate_limited": "Too many attempts. Wait a few minutes and try again.",
+      "code_expired": "The code expired. Start the link again for a new one.",
+      "invalid_response": "dotBlast sent an answer this integration cannot read. Update the integration.",
+      "not_approved": "The code is not approved yet. Approve it in dotBlast, then submit again."
+    },
+    "abort": {
+      "already_configured": "This Home Assistant is already linked to dotBlast.",
+      "link_failed": "dotBlast approved the code but sent no credential. Start the link again.",
+      "ha_user_failed": "Could not create the dotBlast Home Assistant user. Check the log.",
+      "reauth_successful": "Linked again, to the dotBlast account {account}. The tunnel is reconnecting. If that is not your account, remove this integration and link it again."
+    },
+    "create_entry": {
+      "linked_account": "Linked to the dotBlast account {account}. If that is not your account, remove this integration and link it again."
+    }
+  },
+  "issues": {
+    "revoked": {
+      "title": "dotBlast link revoked",
+      "description": "This Home Assistant was unlinked in dotBlast, so the tunnel is stopped and the dotBlast user is deleted. Link again from the dotBlast integration to show dashboards here again."
+    },
+    "trial_ended": {
+      "title": "dotBlast trial ended",
+      "description": "The 30-day Home Assistant trial on your dotBlast account has ended. Upgrade in dotBlast: the tunnel retries every 5 minutes and resumes on its own."
+    },
+    "over_limit": {
+      "title": "dotBlast plan limit reached",
+      "description": "Your dotBlast plan does not cover this many Home Assistant instances. Upgrade or unlink another instance in dotBlast: the tunnel retries every 5 minutes and resumes on its own."
+    },
+    "update_required": {
+      "title": "Update the dotBlast integration",
+      "description": "dotBlast no longer accepts this version of the integration. Update it from HACS and restart Home Assistant."
+    },
+    "superseded": {
+      "title": "dotBlast link replaced",
+      "description": "This link was approved again from another session, so this tunnel was closed. If you did not relink this Home Assistant, unlink it in dotBlast: its credential may have leaked."
+    },
+    "rekey_required": {
+      "title": "Link this Home Assistant to dotBlast again",
+      "description": "This link was approved before a dotBlast security update and can no longer open the tunnel, so dotBlast stopped retrying. Home Assistant now asks you to re-authenticate the dotBlast integration: confirm it and approve the code in dotBlast to link again."
+    },
+    "unknown": {
+      "title": "dotBlast refused the tunnel",
+      "description": "dotBlast refused the tunnel (reason: {reason}). The integration keeps retrying. If this lasts, check the link in dotBlast."
+    },
+    "ha_user_admin": {
+      "title": "The dotBlast user is an administrator",
+      "description": "The dotBlast Home Assistant user was made an administrator, so dotBlast is not serving any dashboard. Remove it from the Administrators group under Settings > People > Users to resume."
+    },
+    "ha_user_inactive": {
+      "title": "The dotBlast user is deactivated",
+      "description": "The dotBlast Home Assistant user is deactivated, so dotBlast is not serving any dashboard. Activate it under Settings > People > Users to resume."
+    },
+    "ha_user_recreated": {
+      "title": "The dotBlast user was recreated",
+      "description": "The dotBlast Home Assistant user had been deleted, so a new one was created. Deleting it again only recreates it: to unlink, remove the dotBlast integration instead."
+    },
+    "ip_banned": {
+      "title": "Home Assistant banned its own address",
+      "description": "Home Assistant answers 403 to every request dotBlast sends it on {address}, so dotBlast cannot show any dashboard. Remove {address} from ip_bans.yaml and restart Home Assistant."
+    },
+    "ha_auth_invalid": {
+      "title": "Home Assistant rejected the dotBlast user",
+      "description": "Home Assistant rejected the dotBlast user's access token. dotBlast paused requests so the rejections do not get {address} banned, and retries every 5 minutes. Check that the dotBlast user exists and is active, or reload the integration."
+    }
+  }
+}

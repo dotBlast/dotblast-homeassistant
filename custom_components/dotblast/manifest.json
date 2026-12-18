@@ -1,0 +1,16 @@
+{
+  "domain": "dotblast",
+  "name": "dotBlast",
+  "codeowners": [
+    "@dotBlast/maintainers"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "documentation": "https://github.com/dotBlast/dotblast-homeassistant",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/dotBlast/dotblast-homeassistant/issues",
+  "requirements": [],
+  "version": "0.1.0-dev.22"
+}
