@@ -34,6 +34,8 @@ VIEW_WS = {
     "config/floor_registry/list",
     # HA 2026.3+: a rotating token that only unlocks /api/brands images.
     "brands/access_token",
+    # The HA 2026.12 frontend stays on its loading screen until this answers. Recorder status only.
+    "recorder/info",
 }
 CONTROL_WS = {"call_service"}
 # Host-level services no dashboard needs, refused even to a control token.
