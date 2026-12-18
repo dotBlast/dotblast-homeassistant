@@ -32,6 +32,8 @@ VIEW_WS = {
     "config/device_registry/list",
     "config/area_registry/list",
     "config/floor_registry/list",
+    # HA 2026.3+: a rotating token that only unlocks /api/brands images.
+    "brands/access_token",
 }
 CONTROL_WS = {"call_service"}
 # Host-level services no dashboard needs, refused even to a control token.
@@ -61,6 +63,7 @@ HTTP_PREFIXES = (
     "/api/frontend",
     "/api/camera_proxy",
     "/api/bootstrap",
+    "/api/brands",
     "/api/websocket",
     "/local",
     "/static",
