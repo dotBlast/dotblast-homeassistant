@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Any
 
+from .const import USER_AGENT
+
 
 @dataclass(frozen=True)
 class TunnelClaims:
@@ -138,7 +140,7 @@ class KeyStore:
             parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
         ):
             raise TokenError("keys_url must be https")
-        request = urllib.request.Request(self.keys_url, headers={"accept": "application/json"})
+        request = urllib.request.Request(self.keys_url, headers={"accept": "application/json", "user-agent": USER_AGENT})
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
             body = json.loads(response.read().decode("utf-8"))
         keys = body.get("keys") if isinstance(body, dict) else None

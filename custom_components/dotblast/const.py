@@ -22,6 +22,9 @@ LIST_VIEWS_TIMEOUT_S = 4.0
 COMPONENT_VERSION: str = json.loads(
     (Path(__file__).parent / "manifest.json").read_text(encoding="utf-8")
 )["version"]
+# Every call to the dotBlast API sends this: Cloudflare's browser integrity
+# check refuses Python-urllib's default agent with 403 (error 1010).
+USER_AGENT = f"dotBlast-HA/{COMPONENT_VERSION} (+https://github.com/dotBlast/dotblast-homeassistant)"
 
 # What the relay can make the component hold is bounded here: the relay is
 # outside the component's trust (ADR-0010).

@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover - imported only inside HA
     config_entries = None
 
 from . import ha_user, install_key
-from .const import DOMAIN
+from .const import DOMAIN, USER_AGENT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def api_post(api_url: str, path: str, payload: dict[str, Any], timeout: float = 
     request = urllib.request.Request(
         f"{api_url.rstrip('/')}{path}",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"content-type": "application/json", "accept": "application/json"},
+        headers={"content-type": "application/json", "accept": "application/json", "user-agent": USER_AGENT},
         method="POST",
     )
     try:
@@ -162,7 +162,7 @@ def _link_status_blocking(api_url: str, credential: str) -> Any:
     request = urllib.request.Request(
         f"{api_url.rstrip('/')}/link/status",
         data=json.dumps({"credential": credential}).encode("utf-8"),
-        headers={"content-type": "application/json", "accept": "application/json"},
+        headers={"content-type": "application/json", "accept": "application/json", "user-agent": USER_AGENT},
         method="POST",
     )
     opener = urllib.request.build_opener(_NoRedirect)
