@@ -36,7 +36,38 @@ VIEW_WS = {
     "brands/access_token",
     # The HA 2026.12 frontend stays on its loading screen until this answers. Recorder status only.
     "recorder/info",
+    # Current data for one entity, as a card shows it.
+    "weather/subscribe_forecast",
+    "timer_list/item/subscribe",
+    # Each below is in VIEW_ENTITY_WS too: only for the entities named in the
+    # config of the view of the token, which the tunnel checks. The past first.
+    "history/stream",
+    "history/history_during_period",
+    "recorder/statistics_during_period",
+    "recorder/statistic_during_period",
+    "recorder/get_statistics_metadata",
+    "logbook/event_stream",
+    "logbook/get_events",
+    # Events in any window the client picks, so the past too.
+    "calendar/event/subscribe",
+    # Personal content: only for the lists the view shows.
+    "todo/item/subscribe",
 }
+# The field each command scoped per entity names its ids in: a list for a
+# `*_ids` field, one string otherwise.
+VIEW_ENTITY_WS = {
+    "history/stream": "entity_ids",
+    "history/history_during_period": "entity_ids",
+    "recorder/statistics_during_period": "statistic_ids",
+    "recorder/statistic_during_period": "statistic_id",
+    "recorder/get_statistics_metadata": "statistic_ids",
+    "logbook/event_stream": "entity_ids",
+    "logbook/get_events": "entity_ids",
+    "calendar/event/subscribe": "entity_id",
+    "todo/item/subscribe": "entity_id",
+}
+# Home Assistant widens a logbook query by these, past its entity_ids.
+VIEW_ENTITY_WIDENING_FIELDS = {"device_ids", "context_id"}
 CONTROL_WS = {"call_service"}
 # Host-level services no dashboard needs, refused even to a control token.
 # Home Assistant lowercases domain and service before the lookup, so the
@@ -138,6 +169,8 @@ def ws_command_allowed(message: dict, scope: str, view: str) -> bool:
         return False
     if message_type == "call_service":
         return service_allowed(message.get("domain"), message.get("service"))
+    if message_type in VIEW_ENTITY_WS:
+        return named_entities(message) is not None
     if message_type != "lovelace/config":
         return True
     try:
@@ -148,6 +181,30 @@ def ws_command_allowed(message: dict, scope: str, view: str) -> bool:
     if url_path is None:
         url_path = DEFAULT_DASHBOARD
     return url_path == claim.dashboard
+
+
+def named_entities(message: dict) -> frozenset[str] | None:
+    """The ids a VIEW_ENTITY_WS command names, which must all be on the
+    token's view.
+
+    None, so the command is refused, when its type is not in VIEW_ENTITY_WS,
+    when it names no id (Home Assistant reads an absent or empty list as every
+    entity), names them in any other shape than a non-empty list of strings
+    for a `*_ids` field or one string for any other, or carries a field that
+    widens the query (VIEW_ENTITY_WIDENING_FIELDS).
+    """
+    message_type = message.get("type")
+    field = VIEW_ENTITY_WS.get(message_type) if isinstance(message_type, str) else None
+    if field is None or any(name in message for name in VIEW_ENTITY_WIDENING_FIELDS):
+        return None
+    named = message.get(field)
+    if not field.endswith("_ids"):
+        named = [named] if isinstance(named, str) else None
+    if not isinstance(named, list) or not named:
+        return None
+    if not all(isinstance(entity, str) for entity in named):
+        return None
+    return frozenset(named)
 
 
 def service_allowed(domain: object, service: object) -> bool:

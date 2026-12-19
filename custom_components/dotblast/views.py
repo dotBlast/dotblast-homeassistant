@@ -15,9 +15,10 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_TITLE = "Overview"
 MAX_DASHBOARDS = 100
 
-CAMERA_ENTITY = re.compile(r"camera\.[a-z0-9_]+")
-CAMERAS_TTL_S = 60.0
-CAMERAS_RETRY_S = 10.0
+# An entity id, or an external statistic id (`<source>:<id>`) a statistics card can name.
+VIEW_ENTITY = re.compile(r"[a-z0-9_]+[.:][a-z0-9_]+")
+VIEW_ENTITIES_TTL_S = 60.0
+VIEW_ENTITIES_RETRY_S = 10.0
 MAX_CACHED_VIEWS = 64
 
 
@@ -112,11 +113,11 @@ def visible_views(config: Any, user_id: str | None) -> list[ViewEntry] | None:
     return out
 
 
-async def view_camera_entities(
+async def view_entities(
     socket: HaWebSocket, claim: ViewClaim, on_auth: Callable[[bool], None] | None = None
 ) -> frozenset[str]:
-    """The camera entity ids the claimed view shows: every string in that
-    view's lovelace config that is one.
+    """The entity and statistic ids the claimed view names: every string in
+    that view's lovelace config that is one (VIEW_ENTITY, whole string).
 
     Empty when the dashboard or the view is made by a strategy (its config
     names no entities), when Home Assistant has no such dashboard or view, or
@@ -133,7 +134,7 @@ async def view_camera_entities(
     view = _claimed_view(config, claim.view) if success else None
     if view is None or "strategy" in view:
         return frozenset()
-    return _camera_ids(view)
+    return _entity_ids(view)
 
 
 def _claimed_view(config: Any, path: str) -> dict[str, Any] | None:
@@ -153,13 +154,13 @@ def _claimed_view(config: Any, path: str) -> dict[str, Any] | None:
     return None
 
 
-def _camera_ids(config: Any) -> frozenset[str]:
+def _entity_ids(config: Any) -> frozenset[str]:
     found: set[str] = set()
     pending = [config]
     while pending:
         node = pending.pop()
         if isinstance(node, str):
-            if CAMERA_ENTITY.fullmatch(node):
+            if VIEW_ENTITY.fullmatch(node):
                 found.add(node)
         elif isinstance(node, dict):
             pending.extend(node.values())
@@ -168,11 +169,12 @@ def _camera_ids(config: Any) -> frozenset[str]:
     return frozenset(found)
 
 
-class ViewCameras:
-    """The camera set of each view claim, read through `fetch`.
+class ViewEntities:
+    """The entity set of each view claim, read through `fetch`.
 
-    Concurrent asks for one view share one read. A set is kept CAMERAS_TTL_S;
-    a failed read counts as no camera and is kept CAMERAS_RETRY_S. At most
+    Concurrent asks for one view share one read. A set is kept
+    VIEW_ENTITIES_TTL_S; a failed read counts as no entity and is kept
+    VIEW_ENTITIES_RETRY_S. At most
     MAX_CACHED_VIEWS views are kept, the oldest read dropped first.
     """
 
@@ -187,8 +189,8 @@ class ViewCameras:
         self._reads: dict[ViewClaim, asyncio.Future[frozenset[str]]] = {}
 
     async def get(self, claim: ViewClaim) -> frozenset[str]:
-        """The camera entity ids of `claim`'s view; empty, never an error,
-        when the read failed.
+        """The entity and statistic ids `claim`'s view names; empty, never an
+        error, when the read failed.
         """
         cached = self._sets.get(claim)
         if cached is not None and cached[0] > self._clock():
@@ -207,15 +209,15 @@ class ViewCameras:
 
     async def _read(self, claim: ViewClaim) -> frozenset[str]:
         try:
-            cameras, ttl = await self._fetch(claim), CAMERAS_TTL_S
+            entities, ttl = await self._fetch(claim), VIEW_ENTITIES_TTL_S
         except Exception as err:
-            _LOGGER.warning("dotBlast: reading the cameras of view %s/%s failed: %r", *claim, err)
-            cameras, ttl = frozenset(), CAMERAS_RETRY_S
+            _LOGGER.warning("dotBlast: reading the entities of view %s/%s failed: %r", *claim, err)
+            entities, ttl = frozenset(), VIEW_ENTITIES_RETRY_S
         self._sets.pop(claim, None)
-        self._sets[claim] = (self._clock() + ttl, cameras)
+        self._sets[claim] = (self._clock() + ttl, entities)
         while len(self._sets) > MAX_CACHED_VIEWS:
             del self._sets[next(iter(self._sets))]
-        return cameras
+        return entities
 
 
 def _visible(rule: Any, user_id: str | None) -> bool:
