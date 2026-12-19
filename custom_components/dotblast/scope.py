@@ -1,7 +1,7 @@
 """Shipped in code, never server-pushed."""
 
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 # None of them is
 # admin-only in Home Assistant.
@@ -52,22 +52,49 @@ VIEW_WS = {
     "calendar/event/subscribe",
     # Personal content: only for the lists the view shows.
     "todo/item/subscribe",
+    # Only for a template that is the content of a markdown card on the view
+    # of the token (MARKDOWN_TEMPLATE_WS), which the tunnel checks.
+    "render_template",
+    # Each below only when the view of the token holds an energy card
+    # (VIEW_ENERGY_WS), which the tunnel checks.
+    "energy/get_prefs",
+    "energy/info",
+    "energy/solar_forecast",
+    # In VIEW_ENTITY_WS too: past statistics.
+    "energy/fossil_energy_consumption",
 }
-# The field each command scoped per entity names its ids in: a list for a
-# `*_ids` field, one string otherwise.
+# The fields each command scoped per entity names its ids in, every one
+# required: a list for a `*_ids` field, one string otherwise.
 VIEW_ENTITY_WS = {
-    "history/stream": "entity_ids",
-    "history/history_during_period": "entity_ids",
-    "recorder/statistics_during_period": "statistic_ids",
-    "recorder/statistic_during_period": "statistic_id",
-    "recorder/get_statistics_metadata": "statistic_ids",
-    "logbook/event_stream": "entity_ids",
-    "logbook/get_events": "entity_ids",
-    "calendar/event/subscribe": "entity_id",
-    "todo/item/subscribe": "entity_id",
+    "history/stream": ("entity_ids",),
+    "history/history_during_period": ("entity_ids",),
+    "recorder/statistics_during_period": ("statistic_ids",),
+    "recorder/statistic_during_period": ("statistic_id",),
+    "recorder/get_statistics_metadata": ("statistic_ids",),
+    "logbook/event_stream": ("entity_ids",),
+    "logbook/get_events": ("entity_ids",),
+    "calendar/event/subscribe": ("entity_id",),
+    "todo/item/subscribe": ("entity_id",),
+    "energy/fossil_energy_consumption": ("energy_statistic_ids", "co2_statistic_id"),
 }
 # Home Assistant widens a logbook query by these, past its entity_ids.
 VIEW_ENTITY_WIDENING_FIELDS = {"device_ids", "context_id"}
+# The energy configuration and its forecast: no ids to check, so only for a
+# view that shows energy.
+VIEW_ENERGY_WS = {"energy/get_prefs", "energy/info", "energy/solar_forecast"}
+# The commands scoped per entity that read statistics only: the energy ids
+# pass these and nothing else.
+VIEW_STATISTICS_WS = {
+    "recorder/statistics_during_period",
+    "recorder/statistic_during_period",
+    "recorder/get_statistics_metadata",
+    "energy/fossil_energy_consumption",
+}
+MARKDOWN_TEMPLATE_WS = "render_template"
+# The only fields a markdown card sends with its template (HA frontend
+# hui-markdown-card.ts), and the only variables it passes.
+MARKDOWN_TEMPLATE_FIELDS = {"id", "type", "template", "entity_ids", "variables", "strict", "report_errors"}
+MARKDOWN_TEMPLATE_VARIABLES = {"config", "user"}
 CONTROL_WS = {"call_service"}
 # Host-level services no dashboard needs, refused even to a control token.
 # Home Assistant lowercases domain and service before the lookup, so the
@@ -171,6 +198,8 @@ def ws_command_allowed(message: dict, scope: str, view: str) -> bool:
         return service_allowed(message.get("domain"), message.get("service"))
     if message_type in VIEW_ENTITY_WS:
         return named_entities(message) is not None
+    if message_type == MARKDOWN_TEMPLATE_WS:
+        return markdown_template_shape(message)
     if message_type != "lovelace/config":
         return True
     try:
@@ -188,23 +217,108 @@ def named_entities(message: dict) -> frozenset[str] | None:
     token's view.
 
     None, so the command is refused, when its type is not in VIEW_ENTITY_WS,
-    when it names no id (Home Assistant reads an absent or empty list as every
-    entity), names them in any other shape than a non-empty list of strings
-    for a `*_ids` field or one string for any other, or carries a field that
-    widens the query (VIEW_ENTITY_WIDENING_FIELDS).
+    when one of its fields names no id (Home Assistant reads an absent or
+    empty list as every entity), names them in any other shape than a
+    non-empty list of strings for a `*_ids` field or one string for any
+    other, or when it carries a field that widens the query
+    (VIEW_ENTITY_WIDENING_FIELDS).
     """
     message_type = message.get("type")
-    field = VIEW_ENTITY_WS.get(message_type) if isinstance(message_type, str) else None
-    if field is None or any(name in message for name in VIEW_ENTITY_WIDENING_FIELDS):
+    fields = VIEW_ENTITY_WS.get(message_type) if isinstance(message_type, str) else None
+    if fields is None or any(name in message for name in VIEW_ENTITY_WIDENING_FIELDS):
         return None
-    named = message.get(field)
-    if not field.endswith("_ids"):
-        named = [named] if isinstance(named, str) else None
-    if not isinstance(named, list) or not named:
-        return None
-    if not all(isinstance(entity, str) for entity in named):
-        return None
-    return frozenset(named)
+    found: set[str] = set()
+    for field in fields:
+        named = message.get(field)
+        if not field.endswith("_ids"):
+            named = [named] if isinstance(named, str) else None
+        if not isinstance(named, list) or not named:
+            return None
+        if not all(isinstance(entity, str) for entity in named):
+            return None
+        found.update(named)
+    return frozenset(found)
+
+
+def markdown_template_shape(message: dict) -> bool:
+    """Whether a `render_template` has the shape a markdown card sends: a
+    string `template`, no field outside MARKDOWN_TEMPLATE_FIELDS (so no
+    `timeout`), and `variables`, if any, an object with no key outside
+    MARKDOWN_TEMPLATE_VARIABLES whose `user` is a string. Which template may
+    run is the tunnel's check (markdown_template_allowed).
+    """
+    if not isinstance(message.get("template"), str):
+        return False
+    if any(name not in MARKDOWN_TEMPLATE_FIELDS for name in message):
+        return False
+    variables = message.get("variables", {})
+    if not isinstance(variables, dict) or any(k not in MARKDOWN_TEMPLATE_VARIABLES for k in variables):
+        return False
+    return "user" not in variables or isinstance(variables["user"], str)
+
+
+def markdown_template_allowed(message: dict, cards: tuple[dict[str, Any], ...]) -> bool:
+    """Whether a `render_template` is what one of `cards`, the markdown cards
+    of the token's view, sends: its `template` is that card's `content`, its
+    `entity_ids` that card's `entity_id`, and its `variables.config`, if
+    any, that card's whole config. The template is the view owner's own, so
+    what it reads is disclosed by the owner; nothing the viewer sends can
+    change what it reads, save the `user` name it may print.
+    """
+    if not markdown_template_shape(message):
+        return False
+    variables = message.get("variables", {})
+    for card in cards:
+        if card.get("content") != message["template"]:
+            continue
+        if message.get("entity_ids") != card.get("entity_id"):
+            continue
+        if "config" in variables and variables["config"] != card:
+            continue
+        return True
+    return False
+
+
+class ViewScope(NamedTuple):
+    """What the config of the token's view allows past VIEW_WS."""
+
+    # The entity and statistic ids the view names.
+    entities: frozenset[str]
+    # The ids the energy preferences name, when the view holds an energy
+    # card: they pass VIEW_STATISTICS_WS only.
+    energy_statistics: frozenset[str]
+    # The config of each markdown card on the view whose content is a string.
+    markdown_cards: tuple[dict[str, Any], ...]
+    # Whether the view holds an energy card or badge.
+    energy: bool
+
+
+EMPTY_VIEW_SCOPE = ViewScope(frozenset(), frozenset(), (), False)
+
+
+def needs_view(message: dict) -> bool:
+    """Whether a command ws_command_allowed passes is forwarded only if
+    view_allows it too.
+    """
+    message_type = message.get("type")
+    return message_type in VIEW_ENTITY_WS or message_type in VIEW_ENERGY_WS or message_type == MARKDOWN_TEMPLATE_WS
+
+
+def view_allows(message: dict, view: ViewScope) -> bool:
+    """The component's own check, past ws_command_allowed, of a command
+    needs_view names, against the scope of the token's view.
+    """
+    message_type = message.get("type")
+    if message_type == MARKDOWN_TEMPLATE_WS:
+        return markdown_template_allowed(message, view.markdown_cards)
+    if message_type in VIEW_ENERGY_WS:
+        return view.energy
+    named = named_entities(message)
+    if named is None:
+        return False
+    if message_type in VIEW_STATISTICS_WS:
+        return named <= view.entities | view.energy_statistics
+    return named <= view.entities
 
 
 def service_allowed(domain: object, service: object) -> bool:

@@ -12,5 +12,5 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/dotBlast/dotblast-homeassistant/issues",
   "requirements": [],
-  "version": "0.1.0-dev.43"
+  "version": "0.1.0-dev.48"
 }

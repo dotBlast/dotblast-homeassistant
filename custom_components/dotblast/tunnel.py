@@ -52,11 +52,14 @@ from .ha_proxy import Anonymous, Bearer, Refused, UpstreamAuth
 from .health import UpstreamHealth
 from .repairs import keeps_retrying, relay_reason
 from .scope import (
+    EMPTY_VIEW_SCOPE,
     InvalidViewClaim,
     ViewClaim,
+    ViewScope,
     is_public_path,
-    named_entities,
+    needs_view,
     parse_view_claim,
+    view_allows,
     ws_command_allowed,
 )
 from .ws_frames import (
@@ -137,7 +140,7 @@ class TunnelClient:
         self._http_tasks: set[asyncio.Task] = set()
         self._http_slots = asyncio.Semaphore(MAX_CONCURRENT_HTTP)
         self._listing: asyncio.Task | None = None
-        self._view_entities = views.ViewEntities(self._read_view_entities)
+        self._view_scopes = views.ViewScopes(self._read_view_scope)
         self._tasks: set[asyncio.Task] = set()
         self._replies: set[asyncio.Task] = set()
         # Held for a whole data message, fragments included. Control frames
@@ -358,13 +361,13 @@ class TunnelClient:
         finally:
             await socket.close()
 
-    async def _read_view_entities(self, claim: ViewClaim) -> frozenset[str]:
-        return await asyncio.wait_for(self._view_entities_of(claim), LIST_VIEWS_TIMEOUT_S)
+    async def _read_view_scope(self, claim: ViewClaim) -> ViewScope:
+        return await asyncio.wait_for(self._view_scope_of(claim), LIST_VIEWS_TIMEOUT_S)
 
-    async def _view_entities_of(self, claim: ViewClaim) -> frozenset[str]:
+    async def _view_scope_of(self, claim: ViewClaim) -> ViewScope:
         socket = await self._open_own_socket()
         try:
-            return await views.view_entities(
+            return await views.view_scope(
                 socket, claim, on_auth=self.health.record_ws_auth
             )
         finally:
@@ -383,17 +386,17 @@ class TunnelClient:
             raise
 
     async def _camera_on_view(self, claims: tokens.TunnelClaims | None, entity: str) -> bool:
-        return entity.startswith("camera.") and await self._on_view(claims, frozenset({entity}))
+        return entity.startswith("camera.") and entity in (await self._view_scope(claims)).entities
 
-    async def _on_view(self, claims: tokens.TunnelClaims | None, entities: frozenset[str]) -> bool:
-        """Whether every id in `entities` is named in the token's view's config."""
-        if claims is None or not entities:
-            return False
+    async def _view_scope(self, claims: tokens.TunnelClaims | None) -> ViewScope:
+        """The scope of the token's view's config; empty without a valid claim."""
+        if claims is None:
+            return EMPTY_VIEW_SCOPE
         try:
             claim = parse_view_claim(claims.view)
         except InvalidViewClaim:
-            return False
-        return entities <= await self._view_entities.get(claim)
+            return EMPTY_VIEW_SCOPE
+        return await self._view_scopes.get(claim)
 
     async def _viewer(self, token: str, path: str) -> tuple[bool, tokens.TunnelClaims | None]:
         if not token:
@@ -608,11 +611,11 @@ class TunnelClient:
             if data is None:
                 return
             stream.queued_bytes -= len(data)
-            _, refused_id, forward, entities = judge_ws_message(
+            _, refused_id, forward, judged = judge_ws_message(
                 data, stream.claims.scope, stream.claims.view
             )
-            if forward is not None and entities is not None:
-                if not await self._on_view(stream.claims, entities):
+            if forward is not None and judged is not None:
+                if not view_allows(judged, await self._view_scope(stream.claims)):
                     forward = None
             if forward is None:
                 if refused_id is None:
@@ -855,16 +858,16 @@ def _status_of(exc: Exception) -> int | None:
 
 def judge_ws_message(
     data: bytes, scope: str, view: str
-) -> tuple[bool, int | None, bytes | None, frozenset[str] | None]:
+) -> tuple[bool, int | None, bytes | None, dict | None]:
     """
-    Returns (True, id, payload, entities) to forward `payload`, (False, id,
+    Returns (True, id, payload, judged) to forward `payload`, (False, id,
     None, None) to refuse it with an error result for command `id`, and
     (False, None, None, None) to drop it: it carries no integer id to answer.
     `id` is None when the message has no integer one. Fails closed: only a
     JSON object passing scope.ws_command_allowed under the token's `scope` and
-    `view` is forwarded. `entities` is not None for a command that reads the
-    past (scope.VIEW_ENTITY_WS): the caller forwards it only if the token's
-    view names every id in it, and refuses it with `id` otherwise.
+    `view` is forwarded. `judged` is the command when scope.needs_view names
+    it: the caller forwards it only if scope.view_allows it under the token's
+    view, and refuses it with `id` otherwise.
 
     Home Assistant runs each element of a JSON array as its own command
     (websocket_api/http.py), so an array would carry commands past a check
@@ -891,7 +894,7 @@ def judge_ws_message(
             ).encode()
         except ValueError:
             return False, None, None, None
-        return True, command_id, payload, named_entities(message)
+        return True, command_id, payload, message if needs_view(message) else None
     return False, command_id, None, None
 
 
