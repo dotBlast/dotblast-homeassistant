@@ -53,6 +53,7 @@ from .health import UpstreamHealth
 from .repairs import keeps_retrying, relay_reason
 from .scope import (
     EMPTY_VIEW_SCOPE,
+    REDACTED_RESULT_FIELDS,
     InvalidViewClaim,
     ViewClaim,
     ViewScope,
@@ -75,6 +76,8 @@ from .ws_frames import (
 
 _LOGGER = logging.getLogger(__name__)
 
+MAX_PENDING_REDACTIONS = 16
+
 
 class _WsStream:
 
@@ -86,6 +89,9 @@ class _WsStream:
         self.tasks: list[asyncio.Task] = []
         self.auth_answered = False
         self.closed = False
+        self.last_id = -1
+        # Forwarded command id -> the fields to drop from its result's entries.
+        self.redacted: dict[int, tuple[str, ...]] = {}
 
 
 class TunnelClient:
@@ -596,6 +602,8 @@ class TunnelClient:
                 data, opcode = message
                 if not stream.auth_answered:
                     self._note_ws_auth(stream, data)
+                if stream.redacted:
+                    data = redact_results(data, stream.redacted)
                 await self._send_ws_message(writer, stream_id, data, opcode)
         except (OSError, asyncio.IncompleteReadError):
             pass
@@ -611,19 +619,21 @@ class TunnelClient:
             if data is None:
                 return
             stream.queued_bytes -= len(data)
-            _, refused_id, forward, judged = judge_ws_message(
+            _, command_id, forward, judged = judge_ws_message(
                 data, stream.claims.scope, stream.claims.view
             )
             if forward is not None and judged is not None:
                 if not view_allows(judged, await self._view_scope(stream.claims)):
                     forward = None
+            if forward is not None and not _note_forwarded(stream, command_id, forward):
+                forward = None
             if forward is None:
-                if refused_id is None:
+                if command_id is None:
                     continue
                 # Answered so HA's frontend does not wait on the id forever.
                 try:
                     await self._send_ws_message(
-                        writer, stream_id, _unauthorized(refused_id), OpcodeText
+                        writer, stream_id, _unauthorized(command_id), OpcodeText
                     )
                 except OSError:
                     break
@@ -896,6 +906,61 @@ def judge_ws_message(
             return False, None, None, None
         return True, command_id, payload, message if needs_view(message) else None
     return False, command_id, None, None
+
+
+def _note_forwarded(stream: _WsStream, command_id: int | None, forward: bytes) -> bool:
+    """
+    False refuses `forward`. Each forwarded id must exceed the last, as Home
+    Assistant requires, so a result carrying a pending id can only be that
+    command's: the viewer picks the ids. A command whose result is redacted
+    needs an integer id and is noted before it is forwarded, so its result
+    cannot arrive first.
+    """
+    if command_id is not None:
+        if command_id <= stream.last_id:
+            return False
+        stream.last_id = command_id
+    fields = REDACTED_RESULT_FIELDS.get(json.loads(forward)["type"])
+    if fields is None:
+        return True
+    if command_id is None or len(stream.redacted) >= MAX_PENDING_REDACTIONS:
+        return False
+    stream.redacted[command_id] = fields
+    return True
+
+
+def redact_results(data: bytes, pending: dict[int, tuple[str, ...]]) -> bytes:
+    """
+    `data` with the fields `pending` names for a command id dropped from each
+    entry of that command's result; the id is then no longer pending. Home
+    Assistant may coalesce messages into a JSON array. Fails closed: a pending
+    result that is not a list of objects is replaced by an empty list.
+    """
+    try:
+        message = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return data
+    changed = False
+    for item in message if isinstance(message, list) else [message]:
+        if not isinstance(item, dict) or item.get("type") != "result":
+            continue
+        command_id = item.get("id")
+        if type(command_id) is not int or command_id not in pending:
+            continue
+        fields = pending.pop(command_id)
+        changed = True
+        if "result" not in item:
+            continue
+        result = item["result"]
+        if not isinstance(result, list) or not all(isinstance(entry, dict) for entry in result):
+            item["result"] = []
+            continue
+        for entry in result:
+            for field in fields:
+                entry.pop(field, None)
+    if not changed:
+        return data
+    return json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def _unauthorized(command_id: int) -> bytes:

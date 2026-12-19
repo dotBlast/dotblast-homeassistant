@@ -27,6 +27,7 @@ VIEW_WS = {
     "frontend/get_translations",
     "frontend/get_icons",
     "manifest/list",
+    # The calendar card waits on it; REDACTED_RESULT_FIELDS drops its `options`.
     "config/entity_registry/list",
     "config/entity_registry/list_for_display",
     "config/device_registry/list",
@@ -96,6 +97,11 @@ MARKDOWN_TEMPLATE_WS = "render_template"
 MARKDOWN_TEMPLATE_FIELDS = {"id", "type", "template", "entity_ids", "variables", "strict", "report_errors"}
 MARKDOWN_TEMPLATE_VARIABLES = {"config", "user"}
 CONTROL_WS = {"call_service"}
+# Fields dropped from each entry of these commands' results. The full entity
+# registry's `options` carry lock and alarm default codes; HA 2026.12's calendar
+# card waits on the command before it loads events, and without `options` it
+# uses its default colors.
+REDACTED_RESULT_FIELDS = {"config/entity_registry/list": ("options",)}
 # Host-level services no dashboard needs, refused even to a control token.
 # Home Assistant lowercases domain and service before the lookup, so the
 # check does too.
